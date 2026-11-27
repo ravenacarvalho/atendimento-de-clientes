@@ -34,7 +34,7 @@ $(EXEC_CLIENTE): $(OBJ_CLIENTE)
 # Testes da fila e da Recepcao (Pessoa 2). Usa o escalonador real, mas nao
 # precisa do atendente nem do main do atendimento.
 EXEC_TESTE = teste_recepcao
-SRC_TESTE  = teste/teste_recepcao.c src/atendimento/fila.c \
+SRC_TESTE  = tests/teste_recepcao.c src/atendimento/fila.c \
              src/atendimento/recepcao.c \
              src/escalonador/escalonador.c src/input-output/teclado.c
 

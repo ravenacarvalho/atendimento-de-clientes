@@ -4,15 +4,8 @@
 #include <semaphore.h>
 #include "fila.h"
 
-// a recepcao cria os processos cliente, sorteia a prioridade e poe na fila.
-// tambem le N e X e cria os dois semaforos que o diagrama pede.
-//
-// no main fica assim (depois do escalonador_init):
-//     long n, x;  FILA fila;  RECEPCAO r;
-//     if (recepcao_le_parametros(argc, argv, &n, &x) != 0) return 1;
-//     fila_inicia(&fila, x);
-//     recepcao_inicia(&r, n, &fila);
-//     thread_cria(recepcao_thread, &r, "recepcao", 1);
+// Recepcao: le N e X, cria os semaforos e os processos cliente e os poe
+// na fila. Exemplo de uso no main: docs/DOCUMENTACAO.md, "Integracao"
 
 #define CLIENTE_EXEC   "./cliente"
 #define DEMANDA_ARQ    "demanda.txt"

@@ -18,7 +18,8 @@
 
 // ---- funções de apoio ----
 
-//escreve uma mensagem de erro na tela
+// printf de erro em secao atomica: uma preempcao no meio do vfprintf
+// deixaria o lock interno do stdio preso para as outras threads
 static void avisa(const char *fmt, ...)
 {
     va_list ap;
@@ -30,7 +31,8 @@ static void avisa(const char *fmt, ...)
     sai_atomico();
 }
 
-// É usada para sortear a prioridade do cliente (1 = alta, 0 = baixa)
+// Sorteia a prioridade do cliente (1 = alta, 0 = baixa), 50% cada.
+// rand() em secao atomica porque guarda estado global
 static unsigned prox_bit(void)
 {
     unsigned bit;
@@ -41,17 +43,17 @@ static unsigned prox_bit(void)
     return bit;
 }
 
-// Diz se a Recepção deve parar de criar clientes. Devolve 1 (sim) ou 0 (não)
-// parar pode vir de dois lugares: recepcao_para() ou a tecla 's' (que o
-// escalonador trata)
+// 1 se a Recepcao deve parar de criar clientes: recepcao_para() ou,
+// com N = 0, a tecla 's' (lida pelo escalonador)
 static int deve_parar(const RECEPCAO *r)
 {
-    // uma alternativa caso dê erro
     return r->parar || (r->n == 0 && escalonador_deve_parar());
 }
 
 // ---- leitura de N e X ----
 
+// Converte a string inteira para long. -1 se vazia, com lixo ("10x")
+// ou fora do intervalo de long
 static int le_inteiro(const char *s, long *out)
 {
     char *fim;
@@ -65,7 +67,8 @@ static int le_inteiro(const char *s, long *out)
     return 0;
 }
 
-// Lê quantos clientes vão chegar (N) e quanto tempo cada um aguenta esperar (X)
+// Le N (clientes, 0 = infinitos) e X (paciencia em ms) da linha de comando.
+// Valida N >= 0 e X >= 1; em caso de erro imprime o uso e devolve -1
 int recepcao_le_parametros(int argc, char *argv[], long *n, long *x)
 {
     long vn, vx;
@@ -95,12 +98,15 @@ int recepcao_le_parametros(int argc, char *argv[], long *n, long *x)
 // ---- semaforos ----
 
 
+// Apaga /sem_atend e /sem_block do sistema (chamar no fim do programa)
 void recepcao_remove_semaforos(void)
 {
     sem_unlink(SEM_ATEND_NOME);
     sem_unlink(SEM_BLOCK_NOME);
 }
 
+// Abre (ou cria) os dois semaforos nomeados com valor inicial 1.
+// Se o segundo falhar, fecha o primeiro e devolve -1
 static int cria_semaforos(RECEPCAO *r)
 {
     r->sem_atend = sem_open(SEM_ATEND_NOME, O_CREAT, 0644, 1);
@@ -126,9 +132,8 @@ static int cria_semaforos(RECEPCAO *r)
 
 // ---- criacao de um cliente ----
 
-// fork + exec do cliente. devolve o pid ou -1.
-// o fork fica em secao atomica: se a thread perdesse a CPU no meio dele,
-// algum lock interno do libc (malloc, por exemplo) podia ficar preso
+// fork + exec de ./cliente; devolve o pid ou -1. O fork fica em secao
+// atomica para nao travar locks do libc (ver docs/DOCUMENTACAO.md)
 static pid_t cria_processo_cliente(void)
 {
     pid_t pid;
@@ -150,6 +155,7 @@ static pid_t cria_processo_cliente(void)
     return pid;
 }
 
+// SIGKILL + waitpid: elimina o cliente sem deixar zumbi
 static void mata_cliente(pid_t pid)
 {
     int status;
@@ -157,14 +163,9 @@ static void mata_cliente(pid_t pid)
     waitpid(pid, &status, 0);   // depois do SIGKILL volta rapido
 }
 
-// o cliente escreve o demanda.txt e se suspende com SIGSTOP. a recepcao so
-// pode ler o arquivo depois disso.
-//
-// aqui nao da pra usar waitpid bloqueante: as threads sao de usuario, entao
-// ele pararia o processo inteiro e o atendente ficaria congelado junto.
-// uso WNOHANG e devolvo a CPU pro escalonador entre as tentativas.
-//
-// devolve 0 (cliente suspenso), -1 (erro) ou 1 (mandaram parar, ja matei o cliente)
+// Espera o cliente se suspender (SIGSTOP) com waitpid WNOHANG + cede_processador.
+// 0 = suspenso, -1 = erro/timeout, 1 = mandaram parar (cliente ja morto).
+// Por que nao bloquear: docs/DOCUMENTACAO.md, "Recepcao"
 static int espera_cliente_suspender(const RECEPCAO *r, pid_t pid)
 {
     int status;
@@ -197,9 +198,8 @@ static int espera_cliente_suspender(const RECEPCAO *r, pid_t pid)
     }
 }
 
-// le o numero que o cliente escreveu e apaga o arquivo. uso open/read em vez
-// de fopen porque o fopen faz malloc, e eu nao quero malloc numa thread que
-// pode ser interrompida
+// Le o tempo de atendimento que o cliente escreveu e apaga o arquivo.
+// open/read em vez de fopen para nao fazer malloc numa thread preemptavel
 static int le_demanda(long *tempo)
 {
     char buf[32];
@@ -219,7 +219,8 @@ static int le_demanda(long *tempo)
     return le_inteiro(buf, tempo);
 }
 
-// cria um cliente e poe na fila. devolve 0 (inseriu), 1 (mandaram parar) ou -1 (erro)
+// Cria um cliente, le a demanda, sorteia a prioridade e poe na fila.
+// Devolve 0 (inseriu), 1 (mandaram parar) ou -1 (erro)
 static int cria_cliente(RECEPCAO *r)
 {
     CLIENTE c;
@@ -257,6 +258,7 @@ static int cria_cliente(RECEPCAO *r)
 
 // ---- a thread ----
 
+// Zera a RECEPCAO, guarda N e a fila e semeia o rand() (hora ^ pid)
 void recepcao_inicia(RECEPCAO *r, long n, FILA *fila)
 {
     memset(r, 0, sizeof(*r));
@@ -267,11 +269,14 @@ void recepcao_inicia(RECEPCAO *r, long n, FILA *fila)
     srand((unsigned)time(NULL) ^ (unsigned)getpid());
 }
 
+// Pede para a Recepcao parar de criar clientes (vale na proxima checagem)
 void recepcao_para(RECEPCAO *r)
 {
     r->parar = 1;
 }
 
+// Corpo da thread Recepcao: cria os semaforos e gera clientes ate N,
+// parada ou erro. Com a fila cheia (100), dorme 1 ms e tenta de novo
 void recepcao_thread(void *arg)
 {
     RECEPCAO *r = (RECEPCAO *)arg;
@@ -306,6 +311,8 @@ void recepcao_thread(void *arg)
 
 // ---- limpeza no fim ----
 
+// Mata os clientes que sobraram na fila (ficariam suspensos para sempre).
+// Devolve quantos matou
 int recepcao_descarta_fila(FILA *f)
 {
     CLIENTE c;

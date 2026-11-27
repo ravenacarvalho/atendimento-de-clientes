@@ -20,9 +20,7 @@ static long       n_trocas = 0;
 static long       n_preempcoes = 0;
 static int        nivel_main = 0;      /* secoes atomicas fora de thread */
 
-/* 'volatile' porque o valor muda fora do fluxo normal (tratador de
-   sinal e trocas de contexto). Sem isso o compilador poderia achar
-   que o valor nunca muda e nunca sair de um laco de espera.         */
+/* volatile: muda fora do fluxo normal (sinal / troca de contexto). */
 static volatile int parar = 0;
 
 
@@ -36,8 +34,8 @@ long tempo_agora_ms(void)
     return (ts.tv_sec * 1000L) + (ts.tv_nsec / 1000000L);
 }
 
-/* Pausa real do processo. SO o escalonador usa, e so quando nenhuma
-   thread esta pronta (todas dormindo). As threads usam thread_dorme. */
+/* Pausa real do processo; so o escalonador usa, quando todas dormem.
+   As threads devem usar thread_dorme(). */
 static void escalonador_cochila(int ms)
 {
     struct timespec t;
@@ -51,8 +49,8 @@ static void escalonador_cochila(int ms)
    2) SECAO ATOMICA (bloquear / desbloquear a preempcao)
    =================================================================== */
 
-/* Bloquear o SIGALRM impede o temporizador de tirar a CPU da thread.
-   E o equivalente, em espaco de usuario, a desabilitar interrupcoes. */
+/* Bloquear o SIGALRM impede o temporizador de tirar a CPU da thread
+   (equivale a desabilitar interrupcoes). */
 static void bloqueia_alarme(sigset_t *mascara_antiga)
 {
     sigset_t m;
@@ -66,15 +64,14 @@ static void restaura_mascara(const sigset_t *mascara_antiga)
     sigprocmask(SIG_SETMASK, mascara_antiga, NULL);
 }
 
-/* O contador de aninhamento e POR THREAD, guardado no TCB. Se fosse
-   uma variavel so para todo mundo, uma thread que entrasse em secao
-   atomica mexeria no contador das outras, e alguem acabaria com o
-   SIGALRM bloqueado para sempre - ou seja, sem preempcao nenhuma. */
+/* Contador de aninhamento da thread atual (ou do main, fora de thread).
+   E por thread para uma nao desbalancear o contador da outra. */
 static int *nivel_atomico_atual(void)
 {
     return (atual >= 0) ? &threads[atual].nivel_atomico : &nivel_main;
 }
 
+/* Bloqueia o SIGALRM e soma um nivel de aninhamento. */
 void entra_atomico(void)
 {
     sigset_t m;
@@ -84,6 +81,7 @@ void entra_atomico(void)
     (*nivel_atomico_atual())++;
 }
 
+/* Tira um nivel; so desbloqueia o SIGALRM ao sair da secao mais externa. */
 void sai_atomico(void)
 {
     sigset_t m;
@@ -102,17 +100,9 @@ void sai_atomico(void)
    3) PREEMPCAO: temporizador e tratador do SIGALRM
    =================================================================== */
 
-/* Chamado pelo kernel a cada QUANTUM_MS, DENTRO da thread que estava
-   rodando. O swapcontext salva a thread exatamente onde ela estava
-   (inclusive aqui dentro do tratador) e volta para o escalonador.
-
-   Quando o escalonador escolher esta thread de novo, a execucao
-   retorna para ca, o tratador termina normalmente, e o sistema
-   operacional devolve a thread ao ponto em que ela foi interrompida.
-
-   Obs: o tratador so roda dentro de uma thread. No escalonador o
-   SIGALRM fica bloqueado, entao nao ha risco de o sinal cair no meio
-   de uma troca de contexto.                                         */
+/* Tratador do SIGALRM (a cada QUANTUM_MS, dentro da thread que rodava):
+   salva a thread e volta ao escalonador. E a preempcao.
+   Detalhes: docs/DOCUMENTACAO.md, "Preempcao". */
 static void trata_alarme(int sinal)
 {
     (void)sinal;
@@ -121,6 +111,7 @@ static void trata_alarme(int sinal)
     swapcontext(&threads[atual].contexto, &ctx_escalonador);
 }
 
+/* Instala o tratador do SIGALRM e o setitimer periodico de QUANTUM_MS. */
 static void instala_temporizador(void)
 {
     struct sigaction sa;
@@ -130,9 +121,8 @@ static void instala_temporizador(void)
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = trata_alarme;
     sigemptyset(&sa.sa_mask);
-    /* SA_RESTART: se o sinal interromper uma chamada de sistema das
-       outras threads (fopen, read...), o sistema a repete sozinho,
-       em vez de devolver erro EINTR.                                 */
+    /* SA_RESTART: chamadas de sistema interrompidas pelo sinal sao
+       repetidas pelo kernel em vez de falharem com EINTR.            */
     sa.sa_flags = SA_RESTART;
     sigaction(SIGALRM, &sa, NULL);
 
@@ -155,6 +145,7 @@ static void desliga_temporizador(void)
 /* ===================================================================
    4) CRIACAO DE THREADS
    =================================================================== */
+/* Zera o estado global e coloca o teclado em modo cru (tecla 's'). */
 void escalonador_init(void)
 {
     n_threads     = 0;
@@ -166,18 +157,16 @@ void escalonador_init(void)
     teclado_init();
 }
 
-/* Funcao "embrulho". O makecontext aponta para ela, e nao direto para
-   a funcao da thread, por dois motivos:
-     - ela entrega o argumento guardado no TCB (makecontext so passa
-       inteiros, entao um ponteiro nao caberia direito);
-     - quando a funcao da thread retorna, ela encerra a thread.
-   Assim quem escreve a thread so precisa dar 'return'.              */
+/* Ponto de entrada de toda thread: chama funcao(arg) do TCB e, quando
+   ela retorna, encerra a thread. Evita passar ponteiro via makecontext. */
 static void trampolim(void)
 {
     threads[atual].funcao(threads[atual].arg);
     thread_termina();
 }
 
+/* Cria uma thread com pilha propria e peso (quanta seguidos por turno).
+   Devolve o id ou -1 (limite MAX_THREADS ou funcao nula). */
 int thread_cria(void (*funcao)(void *), void *arg,
                 const char *nome, int peso)
 {
@@ -211,10 +200,8 @@ int thread_cria(void (*funcao)(void *), void *arg,
     t->contexto.uc_stack.ss_flags = 0;
     t->contexto.uc_link           = &ctx_escalonador;
 
-    /* A thread roda com o SIGALRM DESBLOQUEADO, senao nunca sofreria
-       preempcao. O escalonador roda com ele bloqueado. Quem cuida da
-       troca das mascaras e o proprio swapcontext, que salva e
-       restaura a mascara junto com o resto do contexto.             */
+    /* A thread roda com SIGALRM desbloqueado (senao nao ha preempcao);
+       o swapcontext troca a mascara junto com o contexto.          */
     sigdelset(&t->contexto.uc_sigmask, SIGALRM);
 
     makecontext(&t->contexto, trampolim, 0);
@@ -228,16 +215,9 @@ int thread_cria(void (*funcao)(void *), void *arg,
    5) CHAMADAS FEITAS DE DENTRO DAS THREADS
    =================================================================== */
 
-/* Devolve voluntariamente o resto do quantum.
-
-   O bloqueio do SIGALRM em volta do swapcontext NAO e detalhe: sem
-   ele, o sinal pode chegar no meio da propria troca de contexto, o
-   tratador faz um segundo swapcontext por cima do primeiro e o estado
-   da thread fica corrompido (o programa trava sem dar erro).
-
-   Depois do swapcontext a mascara em vigor e a do escalonador, entao
-   restauramos a que a thread tinha antes da chamada - o que tambem
-   preserva uma eventual secao atomica em volta.                     */
+/* Devolve voluntariamente o resto do quantum ao escalonador.
+   SIGALRM fica bloqueado durante a troca para o sinal nao cair no meio.
+   Por que isso importa: docs/DOCUMENTACAO.md, "cede_processador". */
 void cede_processador(void)
 {
     sigset_t antiga;
@@ -248,8 +228,8 @@ void cede_processador(void)
     restaura_mascara(&antiga);
 }
 
-/* Mesma protecao: marcar o estado e anotar a hora de acordar tem que
-   acontecer sem o tratador do sinal entrar no meio.                 */
+/* Marca a thread como DORMINDO por 'ms' e volta ao escalonador, sem
+   parar o processo. Mesma protecao de SIGALRM do cede_processador. */
 void thread_dorme(int ms)
 {
     sigset_t antiga;
@@ -264,10 +244,8 @@ void thread_dorme(int ms)
     restaura_mascara(&antiga);
 }
 
-/* Encerra a thread. Usa setcontext e nao swapcontext porque nao ha
-   motivo para salvar o estado de quem nunca mais vai rodar.
-   Esta funcao nao retorna, entao a mascara nao precisa ser
-   restaurada: quem assume e o contexto do escalonador.             */
+/* Marca a thread como TERMINADA e salta para o escalonador.
+   Usa setcontext (nao ha estado a salvar) e nunca retorna. */
 void thread_termina(void)
 {
     sigset_t m;
@@ -299,6 +277,7 @@ int  escalonador_deve_parar(void)  { return parar; }
    7) POLITICA DE ESCALONAMENTO
    =================================================================== */
 
+/* Passa para PRONTA toda thread DORMINDO cujo horario ja chegou. */
 static void acorda_quem_pode(void)
 {
     long agora = tempo_agora_ms();
@@ -317,12 +296,9 @@ static int existe_thread_viva(void)
     return 0;
 }
 
-/* POLITICA: round-robin circular com peso.
-   Uma thread de peso P recebe P quanta seguidos antes de passar a vez.
-   O Atendente nasce com peso maior que a Recepcao porque e ele quem
-   determina a taxa de satisfacao (a nota e competitiva). Para ajustar
-   o desempenho, mudar os pesos na criacao das threads.
-   Retorna -1 se ninguem esta pronto.                                */
+/* POLITICA: round-robin circular com peso (peso P = P quanta seguidos).
+   Devolve o indice da proxima thread ou -1 se ninguem esta pronto.
+   Ajuste de pesos: docs/DOCUMENTACAO.md, "Politica". */
 static int escolhe_proxima(void)
 {
     int i, cand;
@@ -334,9 +310,8 @@ static int escolhe_proxima(void)
         return atual;
     }
 
-    /* senao, anda em circulo a partir da proxima. Comecar em i=1 e o
-       que garante o rodizio: a thread atual so e reavaliada por
-       ultimo, quando i == n_threads.                                */
+    /* senao, anda em circulo a partir da proxima; comecar em i=1 faz a
+       atual ser reavaliada por ultimo, o que garante o rodizio.     */
     for (i = 1; i <= n_threads; i++) {
         cand = (atual + i) % n_threads;
         if (threads[cand].estado == PRONTA) {
@@ -351,13 +326,14 @@ static int escolhe_proxima(void)
 /* ===================================================================
    8) LACO PRINCIPAL
    =================================================================== */
+/* Laco principal: le o teclado, acorda, escolhe e troca de contexto.
+   So retorna quando todas as threads terminam. */
 void escalonador_executa(void)
 {
     int prox, tecla;
 
-    /* O escalonador roda com o SIGALRM bloqueado do inicio ao fim.
-       Como o swapcontext salva a mascara junto com o contexto, essa
-       mascara volta sozinha toda vez que o controle retorna para ca. */
+    /* O escalonador roda com SIGALRM bloqueado do inicio ao fim; o
+       swapcontext restaura essa mascara sempre que o controle volta. */
     sigset_t mascara_do_main;
     bloqueia_alarme(&mascara_do_main);
     instala_temporizador();

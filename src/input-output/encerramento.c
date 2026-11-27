@@ -6,17 +6,20 @@
 
 static long inicio_ms = 0;
 
+// Guarda o instante de inicio para medir o tempo total
 void encerramento_inicia(void)
 {
     inicio_ms = tempo_agora_ms();
 }
 
+// ms desde encerramento_inicia(); 0 se ela nao foi chamada
 long encerramento_tempo_total_ms(void)
 {
     if (inicio_ms == 0) return 0;      /* ninguem chamou o inicia()  */
     return tempo_agora_ms() - inicio_ms;
 }
 
+// satisfeitos / atendidos em %, limitada a [0, 100] e sem divisao por zero
 double encerramento_taxa(long atendidos, long satisfeitos)
 {
     /* numeros negativos nao fazem sentido aqui, viram zero */
@@ -33,6 +36,7 @@ double encerramento_taxa(long atendidos, long satisfeitos)
     return (100.0 * (double)satisfeitos) / (double)atendidos;
 }
 
+// Imprime atendidos, satisfeitos, taxa de satisfacao e tempo total
 void encerramento_relatorio(long atendidos, long satisfeitos)
 {
     printf("\n=== Resultado ===\n");

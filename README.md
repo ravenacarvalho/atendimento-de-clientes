@@ -30,6 +30,10 @@ O processo `atendimento` recebe `N` (número de clientes a gerar; `0` = infinito
 
 Enquanto o `main` e o Atendente não existirem, `make` / `make all` falha no link com `undefined reference to main`. O que já pode ser compilado e testado é a Recepção e a fila (`make test`).
 
+## Documentação
+
+Explicações detalhadas de cada módulo (escalonador, fila, Recepção, integração, testes e pendências) estão em [`docs/DOCUMENTACAO.md`](docs/DOCUMENTACAO.md). No código, os comentários são curtos (até 3 linhas) e remetem a esse documento quando precisam de mais contexto.
+
 ## Requisitos
 
 Linux, `gcc` e `make`.
@@ -62,7 +66,7 @@ make clean
 │       ├── fila.c/.h            # fila de clientes (até 100), política por prazo
 │       ├── atendente.c/.h       # (pendente) thread Atendente
 │       └── atendimento.c        # (pendente) main do processo Atendimento
-└── teste/
+└── tests/
     └── teste_recepcao.c         # testes da fila e da Recepção
 ```
 

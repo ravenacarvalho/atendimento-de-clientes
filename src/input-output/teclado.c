@@ -21,6 +21,8 @@ static void trata_sigint(int sig)
     _exit(1);
 }
 
+/* Poe o terminal em modo cru (sem ENTER/eco) e o stdin em O_NONBLOCK.
+   Nao faz nada se stdin nao for terminal; restaura no exit e no Ctrl+C */
 void teclado_init(void)
 {
     struct termios nova;
@@ -46,6 +48,7 @@ void teclado_init(void)
     signal(SIGINT, trata_sigint);
 }
 
+/* Devolve a configuracao original do terminal (pode ser chamada 2x) */
 void teclado_restaura(void)
 {
     if (!ligado) return;
@@ -54,6 +57,7 @@ void teclado_restaura(void)
     ligado = 0;
 }
 
+/* Le uma tecla sem bloquear; -1 se nao ha tecla ou o modo cru esta off */
 int teclado_tecla(void)
 {
     unsigned char c;

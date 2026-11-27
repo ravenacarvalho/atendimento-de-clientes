@@ -3,37 +3,8 @@
 
 #include <ucontext.h>
 
-/* ===================================================================
-   ESCALONADOR PREEMPTIVO DE THREADS DE USUARIO  -  Pessoa 1
-
-   AS TRES PECAS
-
-   1. ucontext: cada thread tem sua "foto" da CPU e sua pilha.
-        getcontext()     tira a foto do estado atual
-        makecontext()    prepara uma foto nova (funcao + pilha)
-        swapcontext(a,b) salva o estado em 'a' e carrega 'b'
-                         -> e literalmente a troca de contexto
-
-   2. SIGALRM + setitimer: um temporizador dispara o sinal a cada
-      QUANTUM_MS. O tratador do sinal faz swapcontext de volta para o
-      escalonador. E assim que a thread perde a CPU SEM querer: e o
-      equivalente a interrupcao de relogio de um SO de verdade.
-
-   3. Mascara de sinal: enquanto o escalonador roda, o SIGALRM fica
-      BLOQUEADO (senao o sinal cairia no meio da troca e corromperia
-      tudo). Ao entrar numa thread, ele e desbloqueado.
-
-   CONSEQUENCIA PARA AS OUTRAS PARTES
-   Como a preempcao pode acontecer a qualquer instante, duas threads
-   podem ser interrompidas no meio de uma operacao sobre a fila. Por
-   isso a fila e protegida bloqueando o SIGALRM durante insercao e
-   retirada - e exatamente o que o atomico.h da Pessoa 2 faz. Nao e
-   mutex: e a mesma ideia de "desabilitar interrupcoes" que o SO usa.
-
-   Mesmo com preempcao, vale chamar cede_processador() quando a thread
-   nao tem o que fazer (fila vazia, esperando o cliente parar). Assim
-   ela devolve o resto do quantum em vez de queimar CPU a toa.
-   =================================================================== */
+/* Escalonador preemptivo de threads de usuario (ucontext + SIGALRM).
+   Detalhes de funcionamento: docs/DOCUMENTACAO.md, secao "Escalonador". */
 
 #define MAX_THREADS  4
 #define TAM_PILHA    (64 * 1024)  /* 64 KB por thread                 */
@@ -84,12 +55,8 @@ long        escalonador_preempcoes(void); /* quantas foram forcadas   */
 void escalonador_pede_parada(void);
 int  escalonador_deve_parar(void);
 
-/* --- secao atomica -------------------------------------------------
-   Bloqueia o SIGALRM, ou seja, impede a preempcao. Use em volta de
-   qualquer trecho que nao pode ser interrompido pela metade.
-   As chamadas podem ser aninhadas: cada entra_atomico() precisa de um
-   sai_atomico() correspondente.
-   Se a equipe ja tiver o atomico.h, use o dela: faz a mesma coisa. */
+/* Secao atomica: bloqueia o SIGALRM (impede a preempcao).
+   Pode ser aninhada; cada entra_atomico() pede um sai_atomico(). */
 void entra_atomico(void);
 void sai_atomico(void);
 

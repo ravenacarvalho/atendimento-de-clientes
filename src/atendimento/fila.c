@@ -21,7 +21,8 @@ int fila_tamanho(const FILA *f) { return f->n; } // Devolve n, que são quantos 
 int fila_cheia(const FILA *f)   { return f->n >= FILA_CAPACIDADE; } // Se chegou ao limite da fila retorna 1 e senão 0
 int fila_vazia(const FILA *f)   { return f->n == 0; } // Se fila vazia retorna 1 e senão 0
 
-// Coloca um cliente na fila. Devolve 0 se inseriu, -1 se a fila está cheia
+// Coloca um cliente na fila, calculando prazo (chegada + paciencia) e ordem.
+// Devolve 0 se inseriu, -1 se a fila esta cheia. Roda em secao atomica
 int fila_insere(FILA *f, const CLIENTE *c)
 {
     int ok = -1; 
@@ -41,7 +42,8 @@ int fila_insere(FILA *f, const CLIENTE *c)
     return ok;
 }
 
-// Retira da fila o cliente de menor prazo. Devolve 0 se retirou, -1 se a fila está vazia
+// Retira o cliente de menor prazo (EDF), desempatando pela ordem de chegada.
+// Devolve 0 se retirou, -1 se a fila esta vazia. Roda em secao atomica
 int fila_retira(FILA *f, CLIENTE *c)
 {
     int i, melhor, ok = -1; // melhor: posição do cliente de menor prazo
