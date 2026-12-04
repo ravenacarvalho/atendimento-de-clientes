@@ -18,38 +18,56 @@ O processo `atendimento` recebe `N` (número de clientes a gerar; `0` = infinito
 |---|---|
 | Escalonador (troca de contexto, política, tecla `s`, encerramento) | [@RaissaSousaa](https://github.com/RaissaSousaa) |
 | Recepção e fila | [@ravenacarvalho](https://github.com/ravenacarvalho) |
-| Atendente e Analista | [@FelipeGabriel05](https://github.com/FelipeGabriel05) |
+| Atendente, `main` e Analista | [@FelipeGabriel05](https://github.com/FelipeGabriel05) |
 
 ## Estado atual
 
-| Módulo | Pasta | Situação |
-|---|---|---|
-| Escalonador (troca de contexto, política, tecla `s`, relatório final) | `src/escalonador/`, `src/input-output/` | Implementado |
-| Recepção e fila | `src/atendimento/recepcao.*`, `fila.*` | Implementado e testado |
-| Atendente, `main` do Atendimento e Analista | `src/atendimento/atendente.*`, `atendimento.c` | **Pendente** (arquivos ainda vazios; `analista.c` não está no repositório) |
+Todos os módulos estão implementados e o programa completo compila e roda.
 
-Enquanto o `main` e o Atendente não existirem, `make` / `make all` falha no link com `undefined reference to main`. O que já pode ser compilado e testado é a Recepção e a fila (`make test`).
+| Módulo | Arquivos | Situação |
+|---|---|---|
+| Escalonador, teclado e relatório final | `src/escalonador/`, `src/input-output/` | Implementado |
+| Recepção e fila | `src/atendimento/recepcao.*`, `src/atendimento/fila.*` | Implementado e testado (`make test`) |
+| Atendente e `main` do Atendimento | `src/atendimento/atendente.*`, `src/atendimento/atendimento.c` | Implementado |
+| Analista | `src/processos/analista.c` | Implementado |
 
 ## Requisitos
 
 Linux, `gcc` e `make`.
 
-## Compilação e testes
+## Compilação, execução e testes
 
 ```bash
+make           # compila os três executáveis: cliente, analista e atendimento
+make run       # compila e roda ./atendimento 10 1000
 make test      # compila o cliente e roda os testes da fila e da Recepção
-make           # compila cliente e atendimento (só funciona quando o main existir)
-make run       # ./atendimento 10 1000 (idem)
-make clean
+make clean     # apaga objetos, executáveis e arquivos temporários
 ```
 
-`make test` usa o escalonador real, mas não precisa do Atendente nem do `main`. Os testes verificam: ordem de retirada da fila, limite de 100 clientes, validação de `N` e `X`, execução com `N` finito (40 clientes), `N = 0` com a fila cheia (pausa em 100, retomada ao abrir vaga, parada), parada pela tecla `s`, e falha limpa quando `./cliente` não existe. Também confere que nenhum processo filho, `demanda.txt` ou zumbi sobra no fim.
+Execução manual:
+
+```bash
+./atendimento N X     # ex.: ./atendimento 100 1000
+./atendimento 0 1000  # clientes infinitos; aperte s para encerrar
+```
+
+Os executáveis `cliente` e `analista` precisam estar na mesma pasta de `atendimento`, porque são iniciados com `exec("./cliente")` e `exec("./analista")`.
+
+Os testes (`make test`) usam o escalonador real e verificam: ordem de retirada da fila, limite de 100 clientes, validação de `N` e `X`, execução com `N` finito (40 clientes), `N = 0` com a fila cheia (pausa em 100, retomada ao abrir vaga, parada), parada pela tecla `s` e falha limpa quando `./cliente` não existe. Também conferem que nenhum processo filho, `demanda.txt` ou zumbi sobra no fim.
+
+### Saída
+
+Durante a execução, o Analista imprime os PIDs dos clientes atendidos. No fim, o Atendimento imprime:
+
+- clientes atendidos;
+- clientes satisfeitos;
+- taxa de satisfação (satisfeitos ÷ atendidos);
+- tempo total de execução.
 
 ## Estrutura
 
 ```
 .
-├── cliente.c                    # processo Cliente (fornecido pelo professor)
 ├── Makefile
 ├── src/
 │   ├── escalonador/
@@ -57,28 +75,61 @@ make clean
 │   ├── input-output/
 │   │   ├── teclado.c/.h         # leitura da tecla 's' sem bloquear
 │   │   └── encerramento.c/.h    # taxa de satisfação e tempo total
-│   └── atendimento/
-│       ├── recepcao.c/.h        # thread Recepção, leitura de N e X, semáforos
-│       ├── fila.c/.h            # fila de clientes (até 100), política por prazo
-│       ├── atendente.c/.h       # (pendente) thread Atendente
-│       └── atendimento.c        # (pendente) main do processo Atendimento
-└── teste/
+│   ├── atendimento/
+│   │   ├── atendimento.c        # main do processo Atendimento
+│   │   ├── recepcao.c/.h        # thread Recepção, leitura de N e X, semáforos
+│   │   ├── fila.c/.h            # fila de clientes (até 100), menor prazo primeiro
+│   │   └── atendente.c/.h       # thread Atendente
+│   ├── processos/
+│   │   ├── cliente.c            # processo Cliente (fornecido pelo professor)
+│   │   └── analista.c           # processo Analista
+│   └── utils/
+│       └── utilitarios.h        # nomes de arquivos e semáforos compartilhados
+└── tests/
     └── teste_recepcao.c         # testes da fila e da Recepção
 ```
 
-## Escalonador
+## Visão geral
+
+| Entidade | Tipo | Papel |
+|---|---|---|
+| Atendimento | processo | Tem o `main`, o escalonador e as threads Recepção e Atendente |
+| Recepção | thread de usuário (peso 1) | Cria os clientes e os coloca na fila |
+| Atendente | thread de usuário (peso 2) | Retira o cliente de menor prazo, atende, grava o PID no LNG e acorda o Analista |
+| Cliente | processo | Escreve a demanda, se suspende, é acordado e termina |
+| Analista | processo | Dorme até ser acordado; imprime e apaga até 10 PIDs do LNG por vez |
+
+Comunicação entre processos:
+
+- **Sinais:** `SIGSTOP` / `SIGCONT` (Cliente), `SIGUSR1` (acorda o Analista), `SIGTERM` (encerra o Analista).
+- **Semáforos nomeados:** `/sem_atend` (usado pelo Cliente) e `/sem_block` (protege o arquivo LNG).
+- **Arquivos:** `demanda.txt` (tempo de atendimento do cliente), `lng.txt` (PIDs atendidos) e `pid_analista.txt` (PID do Analista).
+
+## Estratégia de escalonamento
+
+O escalonamento acontece em **dois níveis**.
+
+### Nível 1: threads de usuário (escalonador próprio)
 
 - Cada thread tem seu contexto (`ucontext_t`) e uma pilha de 64 KB. No máximo 4 threads (`MAX_THREADS`).
 - **Preempção:** um `setitimer` dispara `SIGALRM` a cada 10 ms (`QUANTUM_MS`). O tratador faz `swapcontext` de volta ao escalonador. O `SIGALRM` fica bloqueado enquanto o escalonador roda, para o sinal não cair no meio de uma troca.
-- **Política:** round-robin circular com peso. Uma thread de peso `P` recebe `P` quanta seguidos antes de passar a vez. Os pesos são definidos em `thread_cria()`.
-- **Chamadas para as threads:** `cede_processador()`, `thread_dorme(ms)`, `thread_termina()` e `tempo_agora_ms()` (relógio monotônico em ms).
+- **Política:** round-robin circular com peso. Uma thread de peso `P` recebe `P` quanta seguidos antes de passar a vez. A busca começa na thread seguinte à atual, o que evita inanição. No `main`, a Recepção é criada com peso 1 e o Atendente com peso 2, porque é o Atendente que define a taxa de satisfação.
+- **Cessão voluntária:** `cede_processador()` devolve o resto do quantum e `thread_dorme(ms)` tira a thread da disputa por um tempo. As threads usam essas chamadas quando não têm trabalho, então o escalonador é preemptivo e também cooperativo.
+- **Outras chamadas:** `thread_termina()` e `tempo_agora_ms()` (relógio monotônico em ms).
 - **Seção atômica:** `entra_atomico()` / `sai_atomico()` bloqueiam o `SIGALRM` (podem ser aninhadas; o contador é por thread).
-- **Tecla `s`:** o escalonador lê o teclado a cada volta do laço e liga o pedido de parada (`escalonador_deve_parar()`).
-- **Encerramento:** `encerramento_relatorio()` imprime clientes atendidos, satisfeitos, taxa (dividida pelos **atendidos**, como pede o enunciado para o caso do `s`) e tempo total.
+- **Tecla `s`:** o escalonador lê o teclado a cada volta do laço e liga o pedido de parada (`escalonador_deve_parar()`). Ele não mata nenhuma thread: cada uma consulta o pedido e termina sozinha.
+- Se nenhuma thread está pronta, o escalonador dorme 1 ms em vez de girar em loop.
 
-## Recepção e fila
+### Nível 2: fila de clientes (menor prazo primeiro)
 
-### Funcionamento da Recepção
+Cada cliente recebe um prazo = `hora de chegada + paciência`. A fila sempre entrega o cliente de menor prazo (*earliest deadline first*), com desempate pela ordem de chegada.
+
+- Clientes de prioridade alta têm prazo mais curto e passam à frente, o que favorece a taxa de satisfação.
+- Clientes de prioridade baixa que já esperaram bastante também chegam ao menor prazo, então não há inanição.
+- A fila é um vetor fixo de 100 posições: a busca do menor prazo é O(n) e a remoção é O(1) (o último elemento ocupa a vaga).
+- O atendimento de um cliente não é interrompido: depois de escolhido, ele é atendido até o fim.
+
+## Recepção
 
 1. Cria os semáforos nomeados `/sem_atend` e `/sem_block`, ambos com valor inicial 1 (apagando antes qualquer resto de execução anterior).
 2. Cria um cliente por vez com `fork` + `exec` de `./cliente`; a hora de chegada (`tempo_agora_ms()`) é registrada na criação.
@@ -87,23 +138,66 @@ make clean
 5. Com `N = 0`, repete indefinidamente; com a fila em 100 clientes, pausa até abrir vaga.
 6. Para ao criar `N` clientes, em `recepcao_para()`, ou quando `s` é apertado.
 
-### Decisões de projeto
+## Atendente
 
-**Política da fila: menor prazo primeiro.** Cada cliente recebe um prazo = `hora de chegada + paciência`. A fila sempre entrega o cliente de menor prazo (*earliest deadline first*), com desempate pela ordem de chegada. Clientes de prioridade alta (prazo mais curto) passam à frente, o que favorece a taxa de satisfação, e clientes de prioridade baixa que já esperaram bastante também chegam ao menor prazo, então não há inanição.
+Para cada cliente:
 
-**Sincronização da fila.** As threads são de usuário e rodam em uma única thread do sistema operacional; a preempção vem do `SIGALRM`. Por isso a fila é protegida bloqueando `SIGALRM` durante inserção e retirada (`entra_atomico()` / `sai_atomico()`), e não com mutex.
+1. Retira da fila o cliente de menor prazo (se a fila está vazia, dorme 1 ms e tenta de novo).
+2. Acorda o cliente com `SIGCONT`. O próprio cliente usa o semáforo `/sem_atend` durante o atendimento.
+3. Espera o cliente terminar com `waitpid(..., WNOHANG)` e o `/sem_atend` voltar a ficar livre, cedendo a vez entre as tentativas. O `waitpid` também recolhe o processo, para não deixar zumbi.
+4. Grava o PID no `lng.txt`, protegido por `/sem_block`.
+5. Acorda o Analista com `SIGUSR1` (estratégia escolhida: acordar a cada cliente atendido).
+6. Marca o fim do atendimento com `tempo_agora_ms()` e atualiza os contadores de atendidos e satisfeitos em seção atômica.
 
-**Chamadas de biblioteca em threads preemptáveis.** Uma preempção no meio do `malloc`, `fork` ou `printf` deixaria um lock interno preso para as outras threads. Por isso o `fork` roda em seção atômica, `demanda.txt` é lido com `open`/`read` (sem `malloc`), os avisos de erro são impressos em seção atômica e o sorteio usa um gerador próprio em vez de `rand()`.
+Com `N` finito, o Atendente termina quando a Recepção acabou e a fila está vazia. Com `N = 0`, termina o cliente atual depois do `s`, não pega outro e acorda o Analista até o `lng.txt` ficar vazio.
 
-**Espera pelo cliente sem travar as outras threads.** A Recepção usa `waitpid(..., WUNTRACED | WNOHANG)` e chama `cede_processador()` entre as tentativas. Um `waitpid` bloqueante pararia o processo inteiro, incluindo todas as threads de usuário. Há um timeout de 5 s caso o cliente nunca se suspenda.
+## Analista
 
-**Um cliente por vez.** Todos os clientes usam o mesmo `demanda.txt`, então a Recepção só cria o próximo depois de ler e apagar o arquivo do anterior.
+- Bloqueia `SIGUSR1` e `SIGTERM` e espera por eles com `sigwait`.
+- Abre `/sem_block` e grava o próprio PID em `pid_analista.txt`; o `main` só cria as threads depois desse registro.
+- A cada `SIGUSR1`, pega `/sem_block`, imprime até 10 PIDs do `lng.txt`, regrava o restante e libera o semáforo. Se sobraram PIDs, envia `SIGUSR1` a si mesmo.
+- Com `SIGTERM`, esvazia todo o arquivo antes de sair.
+
+## Programa principal (`atendimento.c`)
+
+1. Lê `N` e `X` e remove restos de uma execução anterior (arquivos e semáforos).
+2. Inicia a fila, a Recepção, o Atendente e o escalonador.
+3. Cria o processo Analista e espera ele registrar o PID.
+4. Começa a medir o tempo total.
+5. Cria as threads Recepção (peso 1) e Atendente (peso 2) e chama `escalonador_executa()`, que só retorna quando as duas terminam.
+6. Mata os clientes que ficaram suspensos na fila (caso do `s`).
+7. Envia `SIGTERM` ao Analista e espera ele terminar.
+8. Imprime o relatório e remove semáforos e arquivos temporários.
+
+## Decisões de projeto
+
+**Sincronização dentro do processo.** As threads são de usuário e rodam em uma única thread do sistema operacional; a preempção vem do `SIGALRM`. Por isso a fila e os contadores são protegidos bloqueando o `SIGALRM` (`entra_atomico()` / `sai_atomico()`), e não com mutex.
+
+**Chamadas de biblioteca em threads preemptáveis.** Uma preempção no meio do `malloc`, `fork`, `rand` ou `printf` deixaria um lock interno preso para as outras threads. Por isso o `fork` e o sorteio com `rand()` rodam em seção atômica, `demanda.txt` é lido com `open`/`read` (sem `malloc`) e os avisos de erro são impressos em seção atômica.
+
+**Nunca bloquear de verdade.** `sem_wait`, `waitpid` ou `sleep` bloqueantes param o processo inteiro, incluindo todas as threads de usuário. Por isso as threads usam `sem_trywait` e `waitpid(..., WNOHANG)`, com `cede_processador()` entre as tentativas. A Recepção tem um timeout de 5 s caso o cliente nunca se suspenda.
+
+**Um cliente por vez na criação.** Todos os clientes usam o mesmo `demanda.txt`, então a Recepção só cria o próximo depois de ler e apagar o arquivo do anterior.
 
 **Fila cheia (N = 0).** A Recepção dorme 1 ms por vez enquanto a fila está com 100, em vez de girar em loop. A hora de chegada é registrada na criação, depois da pausa, então o cliente não é prejudicado pelo tempo em que a fila estava cheia.
 
-### Interface
+**Taxa de satisfação.** É calculada como satisfeitos ÷ atendidos. Com `N` finito, todos os clientes são atendidos; com a tecla `s`, os que ficaram na fila não entram na conta, como pede o enunciado.
+
+## Interface
 
 ```c
+// escalonador.h
+void escalonador_init(void);
+int  thread_cria(void (*funcao)(void *), void *arg, const char *nome, int peso);
+void escalonador_executa(void);           // retorna quando todas as threads terminam
+void cede_processador(void);
+void thread_dorme(int ms);
+void thread_termina(void);
+void entra_atomico(void);
+void sai_atomico(void);
+int  escalonador_deve_parar(void);
+long tempo_agora_ms(void);
+
 // recepcao.h
 int  recepcao_le_parametros(int argc, char *argv[], long *n, long *x);
 void recepcao_inicia(RECEPCAO *r, long n, FILA *fila);
@@ -118,34 +212,14 @@ int  fila_insere(FILA *f, const CLIENTE *c);   // 0 ok, -1 cheia
 int  fila_retira(FILA *f, CLIENTE *c);         // devolve o de menor prazo; -1 se vazia
 int  fila_tamanho / fila_cheia / fila_vazia(const FILA *f);
 int  cliente_satisfeito(const FILA *f, const CLIENTE *c, long fim_ms);
+
+// atendente.h
+void Atendente(void *Argumento);               // corpo da thread (arg = ATENDENTE *)
+int  ClienteSatisfeito(CLIENTE *Cliente, long FimMs, long X);
+void EsvaziaLng(ATENDENTE *Dados);
+
+// encerramento.h
+void   encerramento_inicia(void);
+double encerramento_taxa(long atendidos, long satisfeitos);
+void   encerramento_relatorio(long atendidos, long satisfeitos);
 ```
-
-## Atendente e Analista (pendente)
-
-Segundo o diagrama do enunciado, o Atendente deve, para cada cliente: ler o próximo da fila, acordá-lo, esperar os semáforos `/sem_atend` e `/sem_block`, escrever o PID no arquivo LNG, liberar `/sem_block`, calcular a satisfação e acordar o Analista. O Analista nasce dormindo e, ao ser acordado, bloqueia o LNG, imprime e apaga até 10 PIDs e volta a dormir.
-
-### Integração com a Recepção e o escalonador
-
-No `main`, depois de `escalonador_init()`:
-
-```c
-long n, x;  FILA fila;  RECEPCAO r;
-if (recepcao_le_parametros(argc, argv, &n, &x) != 0) return 1;
-fila_inicia(&fila, x);
-recepcao_inicia(&r, n, &fila);
-thread_cria(recepcao_thread, &r, "recepcao", 1);
-/* ... thread do Atendente ... */
-escalonador_executa();
-recepcao_descarta_fila(&fila);   // só se sobrou gente (caso do 's')
-recepcao_remove_semaforos();
-```
-
-Pontos que o Atendente precisa respeitar:
-
-- **Fim do atendimento:** usar `tempo_agora_ms()` como `fim_ms` em `cliente_satisfeito()`. A chegada foi gravada com a mesma função, então a diferença `fim − chegada` é correta.
-- **Término:** com `N` finito, o Atendente acaba quando `r.finalizada` está ligado, a fila está vazia e ele atendeu `r.criados` clientes. Cheque também `r.erro`.
-- **Nunca bloquear de verdade:** `sem_wait` e `waitpid` bloqueantes param o processo inteiro (todas as threads). Usar `sem_trywait` / `waitpid(..., WNOHANG)` com `cede_processador()` entre as tentativas.
-- **Semáforos:** já estão abertos em `r.sem_atend` e `r.sem_block`; `r.semaforos_prontos` indica quando existem.
-- **Recolher o cliente:** depois que o cliente termina, é preciso um `waitpid` nele, senão vira zumbi.
-- **`fila_retira` libera a vaga no início do atendimento**, então a Recepção já pode criar o próximo cliente enquanto este é atendido.
-- **Tecla `s` (N = 0):** esvaziar o LNG antes de encerrar, acordando o Analista quantas vezes forem necessárias, e chamar `encerramento_relatorio()` com os clientes atendidos e satisfeitos.
